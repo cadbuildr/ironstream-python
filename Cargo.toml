@@ -20,5 +20,7 @@ crate-type = ["cdylib"]
 # pinned git dep for CI / distribution:
 #   kernel = { package = "ironstream", git = "ssh://git@github.com/cadbuildr/ironstream.git", rev = "..." }
 kernel = { package = "ironstream", path = "../ironstream/crates/ironstream" }
+# The Rust DAG walker (foundation DAG -> parts), exposed as `compile_dag`.
+ironstream-dag = { path = "../ironstream/crates/ironstream-dag" }
 
 pyo3 = { version = "0.23", features = ["abi3-py39", "extension-module"] }
