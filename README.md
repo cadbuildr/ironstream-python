@@ -41,6 +41,21 @@ from ironstream.algo import cut
 | `ironstream.algo`      | `fuse`, `cut`, `common`, `fuse_all`                                  |
 | `ironstream.io`        | `write_binary_stl`, `write_ascii_stl`, `write_step`                 |
 
+## Compiling a cadbuildr DAG
+
+`compile_dag` runs the kernel's `ironstream-dag` walker on a cadbuildr
+compiler-input DAG (the JSON that `foundation`/castiron produce) and returns one
+solid per part:
+
+```python
+import ironstream as ist
+
+r = ist.compile_dag(dag_json)              # optional: compile_dag(dag_json, ist.MeshParams(...))
+for p in r["parts"]:                      # {"name", "node_id", "solid": ist.Solid}
+    print(p["name"], p["solid"].volume())
+print(r["errors"], r["unsupported"])      # per-node errors, operation types not built
+```
+
 ## Development
 
 Requires a Rust toolchain and [maturin](https://www.maturin.rs/). The kernel is
