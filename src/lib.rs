@@ -7,9 +7,13 @@
 //! `ironstream.io`).
 
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict, PyList};
 
 // The kernel crate (renamed via Cargo to avoid clashing with our own lib name).
+// The session keeps a cache on disk: not for the Pyodide wheel.
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
+
 use kernel::prelude as kp;
 use kp::{Ax1, BBox, Compound, Face, MeshParams, Pnt, Solid, Trsf, TriMesh, Vertex, Wire};
 
@@ -270,14 +274,28 @@ impl PyBBox {
 struct PyMeshParams {
     circle_segments: usize,
     lat_segments: usize,
+    min_edge: f64,
+    deflection: f64,
 }
 
 #[pymethods]
 impl PyMeshParams {
+    /// `min_edge`: shortest facet edge along a circle in model units, so small
+    /// circles get fewer facets (0 = always `circle_segments`).
     #[new]
-    #[pyo3(signature = (circle_segments = 64, lat_segments = 32))]
-    fn new(circle_segments: usize, lat_segments: usize) -> Self {
-        Self { circle_segments, lat_segments }
+    /// `deflection`: the most a facet may sit off its circle, so large
+    /// circles get more facets than `circle_segments` (0 = off).
+    #[pyo3(signature = (circle_segments = 64, lat_segments = 32, min_edge = 0.08, deflection = 0.0))]
+    fn new(circle_segments: usize, lat_segments: usize, min_edge: f64, deflection: f64) -> Self {
+        Self { circle_segments, lat_segments, min_edge, deflection }
+    }
+    #[getter]
+    fn deflection(&self) -> f64 {
+        self.deflection
+    }
+    #[getter]
+    fn min_edge(&self) -> f64 {
+        self.min_edge
     }
     #[getter]
     fn circle_segments(&self) -> usize {
@@ -291,7 +309,12 @@ impl PyMeshParams {
 
 impl PyMeshParams {
     fn to_kernel(&self) -> MeshParams {
-        MeshParams { circle_segments: self.circle_segments, lat_segments: self.lat_segments }
+        MeshParams {
+            circle_segments: self.circle_segments,
+            lat_segments: self.lat_segments,
+            min_edge: self.min_edge,
+            deflection: self.deflection,
+        }
     }
 }
 
@@ -457,6 +480,38 @@ fn add_common_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// Compile a serialized foundation DAG (the JSON `show_dag` produces) with
+/// the Rust walker in `ironstream-dag`.
+///
+/// Returns a dict: `parts` (a list of `{"name", "node_id", "solid"}`, one per
+/// part, in DAG order), `errors` (non-fatal messages, e.g. an operation the
+/// walker does not build) and `unsupported` (node types with no handler).
+#[pyfunction]
+#[pyo3(signature = (dag_json, mp=None))]
+fn compile_dag<'py>(
+    py: Python<'py>,
+    dag_json: &str,
+    mp: Option<&PyMeshParams>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let input = ironstream_dag::dag::CompilerInputDag::from_json(dag_json)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let mesh_params = mp.map(|m| m.to_kernel()).unwrap_or_default();
+    let r = py.allow_threads(|| ironstream_dag::compile(&input, mesh_params));
+    let parts = PyList::empty(py);
+    for p in r.parts {
+        let d = PyDict::new(py);
+        d.set_item("name", p.name)?;
+        d.set_item("node_id", p.node_id)?;
+        d.set_item("solid", Py::new(py, PySolid { inner: p.solid })?)?;
+        parts.append(d)?;
+    }
+    let out = PyDict::new(py);
+    out.set_item("parts", parts)?;
+    out.set_item("errors", r.errors)?;
+    out.set_item("unsupported", r.unsupported)?;
+    Ok(out)
+}
+
 fn make_submodule<'py>(
     parent: &Bound<'py, PyModule>,
     name: &str,
@@ -475,6 +530,8 @@ fn make_submodule<'py>(
 fn ironstream(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Flat top-level surface (mirrors the Rust prelude).
     add_common_classes(m)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    session::register(m)?;
     m.add("Vec3", m.getattr("Pnt")?)?;
     m.add("Point3", m.getattr("Pnt")?)?;
 
@@ -507,6 +564,7 @@ fn ironstream(m: &Bound<'_, PyModule>) -> PyResult<()> {
         write_ascii_stl,
         write_step,
         write_step_analytic,
+        compile_dag,
     );
 
     // OCCT-style submodules (pyOCCT feel): the same symbols, namespaced.
