@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  KERNEL_REF: ed5f358c150c5dcc6133156211f5f4a1a4d217e2
+  KERNEL_REF: 7a9bd7765b6a6680b90cf87ce2c3f8a5e8e6125d
 
 jobs:
   check-version:

@@ -10,6 +10,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 
 // The kernel crate (renamed via Cargo to avoid clashing with our own lib name).
+// The session keeps a cache on disk: not for the Pyodide wheel.
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
+
 use kernel::prelude as kp;
 use kp::{Ax1, BBox, Compound, Face, MeshParams, Pnt, Solid, Trsf, TriMesh, Vertex, Wire};
 
@@ -271,6 +275,7 @@ struct PyMeshParams {
     circle_segments: usize,
     lat_segments: usize,
     min_edge: f64,
+    deflection: f64,
 }
 
 #[pymethods]
@@ -278,9 +283,15 @@ impl PyMeshParams {
     /// `min_edge`: shortest facet edge along a circle in model units, so small
     /// circles get fewer facets (0 = always `circle_segments`).
     #[new]
-    #[pyo3(signature = (circle_segments = 64, lat_segments = 32, min_edge = 0.08))]
-    fn new(circle_segments: usize, lat_segments: usize, min_edge: f64) -> Self {
-        Self { circle_segments, lat_segments, min_edge }
+    /// `deflection`: the most a facet may sit off its circle, so large
+    /// circles get more facets than `circle_segments` (0 = off).
+    #[pyo3(signature = (circle_segments = 64, lat_segments = 32, min_edge = 0.08, deflection = 0.0))]
+    fn new(circle_segments: usize, lat_segments: usize, min_edge: f64, deflection: f64) -> Self {
+        Self { circle_segments, lat_segments, min_edge, deflection }
+    }
+    #[getter]
+    fn deflection(&self) -> f64 {
+        self.deflection
     }
     #[getter]
     fn min_edge(&self) -> f64 {
@@ -302,6 +313,7 @@ impl PyMeshParams {
             circle_segments: self.circle_segments,
             lat_segments: self.lat_segments,
             min_edge: self.min_edge,
+            deflection: self.deflection,
         }
     }
 }
@@ -518,6 +530,8 @@ fn make_submodule<'py>(
 fn ironstream(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Flat top-level surface (mirrors the Rust prelude).
     add_common_classes(m)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    session::register(m)?;
     m.add("Vec3", m.getattr("Pnt")?)?;
     m.add("Point3", m.getattr("Pnt")?)?;
 
