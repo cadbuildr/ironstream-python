@@ -56,6 +56,47 @@ for p in r["parts"]:                      # {"name", "node_id", "solid": ist.Sol
 print(r["errors"], r["unsupported"])      # per-node errors, operation types not built
 ```
 
+## Sessions: build again and again, with a geometry cache
+
+`Session` is the kernel's DAG session (`ironstream_dag::session`). It builds a
+DAG to part meshes in the parts' own coordinates plus one placement per part,
+and keeps what it built: in memory for the next build, on disk for the next
+process. Identical parts are built once, a part that only moved is not
+rebuilt, an edit rebuilds the part it touches.
+
+```python
+import ironstream as ist
+
+session = ist.Session(cache_dir="~/.cache/cadbuildr/geometry")   # None: memory only
+build = session.build(dag_json)            # str or bytes
+build.instances     # [{"node_id", "name", "mesh", "transform"}, ...] (4x4, column-major)
+build.mesh(0)       # {"key", "volume", "vertices", "triangles", "positions", "indices"}, local coordinates
+build.stl()         # bytes, world coordinates
+build.stats         # parts_built, parts_cached, parts_from_disk, ops_built, ..., timings in µs
+build.errors, build.unsupported
+```
+
+A producer in the same interpreter does not have to write JSON. `build` also
+takes any object with `__fdn_dag__()`: a `PyCapsule` named
+`cadbuildr.foundation.dag.v1` around a "DAG handle, version 1" (specified by
+CADbuildr Foundation). The kernel reads the producer's nodes through it;
+`build.source` says `"handle"`. With an `identity` (a string that changes
+whenever the DAG does) the build is stored under it, and `lookup` answers it
+later without reading the DAG at all:
+
+```python
+handle = dag_handle(model)                              # cadbuildr.foundation.handoff
+build = session.lookup(handle.identity) or session.build(handle, identity=handle.identity)
+```
+
+`castiron.build(model)` does exactly this.
+
+A session can be used from any thread; its builds run one at a time, without
+the GIL. A build with errors is not cached: the next build of that DAG reports
+them again. A cache directory that cannot be opened or written never fails a
+build: the session goes on in memory and `session.cache_error` says why.
+`Session` is not part of the Pyodide wheel.
+
 ## Development
 
 Requires a Rust toolchain and [maturin](https://www.maturin.rs/). The kernel is
